@@ -1,0 +1,65 @@
+1. Команди
+
+Завдання 1:
+docker volume create pg-data
+docker network create backend-net
+docker run -d --name db --network backend-net -e POSTGRES_PASSWORD=secret -v pg-data:/var/lib/postgresql/data postgres:16
+docker exec -it db psql -U postgres -c "CREATE TABLE tasks (id SERIAL PRIMARY KEY, title TEXT NOT NULL, done BOOLEAN DEFAULT FALSE);"
+docker exec -it db psql -U postgres -c "INSERT INTO tasks (title) VALUES ('First task'), ('Second task'), ('Third task');"
+
+Завдання 2:
+docker build -t my-tasks-api:1.0 ./api
+docker run -d --name api --network backend-net -e DB_HOST=db -e DB_USER=postgres -e DB_PASSWORD=secret -e DB_NAME=postgres my-tasks-api:1.0
+
+Завдання 3:
+docker network create frontend-net
+docker network connect frontend-net api
+docker volume create nginx-logs
+docker run -d --name nginx --network frontend-net -p 8080:80 -v "${PWD}/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" -v nginx-logs:/var/log/nginx nginx:alpine
+
+Завдання 4:
+Invoke-RestMethod -Method POST -Uri http://localhost:8080/api/tasks -ContentType "application/json" -Body '{"title":"Task created via Nginx"}'
+Invoke-RestMethod -Method POST -Uri http://localhost:8080/api/tasks -ContentType "application/json" -Body '{"title":"Task 2 for persistence test"}'
+docker rm -f db api nginx
+docker run -d --name db --network backend-net -e POSTGRES_PASSWORD=secret -v pg-data:/var/lib/postgresql/data postgres:16
+docker run -d --name api --network backend-net -e DB_HOST=db -e DB_USER=postgres -e DB_PASSWORD=secret -e DB_NAME=postgres my-tasks-api:1.0
+docker network connect frontend-net api
+docker run -d --name nginx --network frontend-net -p 8080:80 -v "${PWD}/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" -v nginx-logs:/var/log/nginx nginx:alpine
+
+2. Dockerfile для API
+FROM node:20-alpine
+WORKDIR /app
+COPY package.json package-lock.json* ./
+RUN npm install --production
+COPY . .
+EXPOSE 3000
+USER node
+CMD ["node", "index.js"]
+
+3. nginx.conf
+events {}
+http {
+    upstream api {
+        server api:3000;
+    }
+    server {
+        listen 80;
+        location /api/ {
+            proxy_pass http://api/;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+        }
+        location / {
+            return 200 '<html><body><h1>Tasks App</h1><p>Use <a href="/api/tasks">/api/tasks</a> to see tasks.</p></body></html>';
+            add_header Content-Type text/html;
+        }
+        access_log /var/log/nginx/access.log;
+        error_log  /var/log/nginx/error.log;
+    }
+}
+
+4. Вивід http://localhost:8080/api/tasks до видалення контейнерів (5 задач)
+[{"id":1,"title":"First task","done":false},{"id":2,"title":"Second task","done":false},{"id":3,"title":"Third task","done":false},{"id":4,"title":"Task created via Nginx","done":false},{"id":5,"title":"Task 2 for persistence test","done":false}]
+
+5. Вивід http://localhost:8080/api/tasks після перестворення контейнерів (ті ж 5 задач)
+[{"id":1,"title":"First task","done":false},{"id":2,"title":"Second task","done":false},{"id":3,"title":"Third task","done":false},{"id":4,"title":"Task created via Nginx","done":false},{"id":5,"title":"Task 2 for persistence test","done":false}]
